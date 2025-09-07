@@ -79,6 +79,12 @@ export default function MappingsTable() {
   // Ref to prevent multiple API calls
   const hasLoadedRef = useRef(false);
 
+  // Validation state
+  const [createFormErrors, setCreateFormErrors] = useState<Record<string, string>>({});
+  const [editFormErrors, setEditFormErrors] = useState<Record<string, string>>({});
+  const [restModalErrors, setRestModalErrors] = useState<Record<string, string>>({});
+  const [editRestModalErrors, setEditRestModalErrors] = useState<Record<string, string>>({});
+
   // Alert state
   const [alert, setAlert] = useState<
     | { variant: "success" | "error" | "warning" | "info"; title: string; message: string }
@@ -107,6 +113,118 @@ export default function MappingsTable() {
   
   const clearAlert = () => setAlert(null);
 
+  // Validation functions
+  const validateCreateForm = (): boolean => {
+    const errors: Record<string, string> = {};
+
+    // Validate operation (required)
+    if (!createForm.operation || createForm.operation.trim() === "") {
+      errors.operation = "Operation is required";
+    }
+
+    // Validate version (required, positive number)
+    if (!createForm.version || createForm.version < 1) {
+      errors.version = "Version must be a positive number";
+    }
+
+    // Validate status (required)
+    if (!createForm.status || createForm.status.trim() === "") {
+      errors.status = "Status is required";
+    }
+
+    // Validate based on active tab
+    if (activeTab === "tab1") {
+      // SOAP ↔ REST validation
+      if (!createForm.soap?.endpoint || createForm.soap.endpoint.trim() === "") {
+        errors.soapEndpoint = "SOAP endpoint is required";
+      }
+      if (!createForm.rest?.endpoint || createForm.rest.endpoint.trim() === "") {
+        errors.restEndpoint = "REST endpoint is required";
+      }
+    } else if (activeTab === "tab2") {
+      // REST Source ↔ REST Destination validation
+      if (!createForm.restSource?.endpoint || createForm.restSource.endpoint.trim() === "") {
+        errors.restSourceEndpoint = "REST source endpoint is required";
+      }
+      if (!createForm.restDestination?.endpoint || createForm.restDestination.endpoint.trim() === "") {
+        errors.restDestinationEndpoint = "REST destination endpoint is required";
+      }
+    } else if (activeTab === "tab3") {
+      // MultiMapping validation
+      if (!createForm.soap?.endpoint || createForm.soap.endpoint.trim() === "") {
+        errors.soapEndpoint = "SOAP endpoint is required";
+      }
+      if (restEndpoints.length === 0) {
+        errors.restEndpoints = "At least one REST endpoint is required";
+      }
+    }
+
+    setCreateFormErrors(errors);
+    return Object.keys(errors).length === 0;
+  };
+
+  const validateEditForm = (): boolean => {
+    const errors: Record<string, string> = {};
+
+    // Validate operation (required)
+    if (!editForm?.operation || editForm.operation.trim() === "") {
+      errors.operation = "Operation is required";
+    }
+
+    // Validate version (required, positive number)
+    if (!editForm?.version || editForm.version < 1) {
+      errors.version = "Version must be a positive number";
+    }
+
+    // Validate status (required)
+    if (!editForm?.status || editForm.status.trim() === "") {
+      errors.status = "Status is required";
+    }
+
+    // Validate based on existing data structure
+    if (editForm?.soap?.endpoint || editForm?.rest?.endpoint) {
+      // SOAP ↔ REST validation
+      if (!editForm.soap?.endpoint || editForm.soap.endpoint.trim() === "") {
+        errors.soapEndpoint = "SOAP endpoint is required";
+      }
+      if (!editForm.rest?.endpoint || editForm.rest.endpoint.trim() === "") {
+        errors.restEndpoint = "REST endpoint is required";
+      }
+    } else if (editForm?.restSource?.endpoint || editForm?.restDestination?.endpoint) {
+      // REST Source ↔ REST Destination validation
+      if (!editForm.restSource?.endpoint || editForm.restSource.endpoint.trim() === "") {
+        errors.restSourceEndpoint = "REST source endpoint is required";
+      }
+      if (!editForm.restDestination?.endpoint || editForm.restDestination.endpoint.trim() === "") {
+        errors.restDestinationEndpoint = "REST destination endpoint is required";
+      }
+    }
+
+    setEditFormErrors(errors);
+    return Object.keys(errors).length === 0;
+  };
+
+  const validateRestModal = (): boolean => {
+    const errors: Record<string, string> = {};
+
+    if (!currentRestConfig.endpoint || currentRestConfig.endpoint.trim() === "") {
+      errors.endpoint = "REST endpoint is required";
+    }
+
+    setRestModalErrors(errors);
+    return Object.keys(errors).length === 0;
+  };
+
+  const validateEditRestModal = (): boolean => {
+    const errors: Record<string, string> = {};
+
+    if (!currentEditRestConfig.endpoint || currentEditRestConfig.endpoint.trim() === "") {
+      errors.endpoint = "REST endpoint is required";
+    }
+
+    setEditRestModalErrors(errors);
+    return Object.keys(errors).length === 0;
+  };
 
   function handleAI(): void {
     console.log("Handle AI api calling here");
@@ -154,6 +272,12 @@ export default function MappingsTable() {
 
 const handleEditConfirm = async () => {
   if (selectedMapping) {
+    // Validate form before proceeding
+    if (!validateEditForm()) {
+      showError("Validation Error", "Please fix the validation errors before saving.");
+      return;
+    }
+
     try {
       // Prepare the edit form data with proper REST endpoint serialization
       const updatedEditForm = { ...editForm! };
@@ -203,6 +327,12 @@ const handleEditConfirm = async () => {
 };
 
   const handleCreateConfirm = async () => {
+    // Validate form before proceeding
+    if (!validateCreateForm()) {
+      showError("Validation Error", "Please fix the validation errors before saving.");
+      return;
+    }
+
     try {
       // find max id from current mappings
       const lastId = mappings.length > 0 ? Math.max(...mappings.map(m => parseInt(m.id))) : 0;
@@ -276,6 +406,7 @@ const handleEditConfirm = async () => {
     });
 
     setRestEndpoints([]);
+    setCreateFormErrors({});
     closeCreateModal();
     showSuccess("Mapping created", `Created ${newMapping.operation}.`);
   } catch (error) {
@@ -338,9 +469,15 @@ const handleEditConfirm = async () => {
       requestPayload: "",
       responsePayload: ""
     });
+    setRestModalErrors({});
   };
 
   const saveRestConfig = () => {
+    // Validate form before proceeding
+    if (!validateRestModal()) {
+      return;
+    }
+
     if (editingRestIndex !== null) {
       // Update existing REST endpoint
       const updatedEndpoints = [...restEndpoints];
@@ -384,9 +521,15 @@ const handleEditConfirm = async () => {
       requestPayload: "",
       responsePayload: ""
     });
+    setEditRestModalErrors({});
   };
 
   const saveEditRestConfig = () => {
+    // Validate form before proceeding
+    if (!validateEditRestModal()) {
+      return;
+    }
+
     if (editingEditRestIndex !== null) {
       // Update existing REST endpoint
       const updatedEndpoints = [...editRestEndpoints];
@@ -700,10 +843,18 @@ const handleEditConfirm = async () => {
                   <input
                     type="text"
                     value={createForm.operation}
-                    onChange={(e) => setCreateForm({ ...createForm, operation: e.target.value })}
+                    onChange={(e) => {
+                      setCreateForm({ ...createForm, operation: e.target.value });
+                      if (createFormErrors.operation) {
+                        setCreateFormErrors({ ...createFormErrors, operation: "" });
+                      }
+                    }}
                     placeholder="GetCustomers"
-                    className="h-11 w-[285px] rounded-lg border px-3"
+                    className={`h-11 w-[285px] rounded-lg border px-3 ${createFormErrors.operation ? 'border-red-500' : ''}`}
                   />
+                  {createFormErrors.operation && (
+                    <p className="text-red-500 text-sm mt-1">{createFormErrors.operation}</p>
+                  )}
                 </div>
 
                 <div>
@@ -711,23 +862,39 @@ const handleEditConfirm = async () => {
                   <input
                     type="number"
                     value={createForm.version || 1}
-                    onChange={(e) => setCreateForm({ ...createForm, version: parseInt(e.target.value) || 1 })}
-                    className="h-11 w-[285px] rounded-lg border px-3"
+                    onChange={(e) => {
+                      setCreateForm({ ...createForm, version: parseInt(e.target.value) || 1 });
+                      if (createFormErrors.version) {
+                        setCreateFormErrors({ ...createFormErrors, version: "" });
+                      }
+                    }}
+                    className={`h-11 w-[285px] rounded-lg border px-3 ${createFormErrors.version ? 'border-red-500' : ''}`}
                     min="1"
                   />
+                  {createFormErrors.version && (
+                    <p className="text-red-500 text-sm mt-1">{createFormErrors.version}</p>
+                  )}
                 </div>
 
                 <div>
                   <Label>Status</Label>
                   <select
                     value={createForm.status}
-                    onChange={(e) => setCreateForm({ ...createForm, status: e.target.value })}
-                    className="h-11 w-[285px] rounded-lg border px-3"
+                    onChange={(e) => {
+                      setCreateForm({ ...createForm, status: e.target.value });
+                      if (createFormErrors.status) {
+                        setCreateFormErrors({ ...createFormErrors, status: "" });
+                      }
+                    }}
+                    className={`h-11 w-[285px] rounded-lg border px-3 ${createFormErrors.status ? 'border-red-500' : ''}`}
                   >
                     <option value="Enabled">Enabled</option>
                     <option value="Disabled">Disabled</option>
                     <option value="Ready for Review">Ready for Review</option>
                   </select>
+                  {createFormErrors.status && (
+                    <p className="text-red-500 text-sm mt-1">{createFormErrors.status}</p>
+                  )}
                 </div>
               </div>
 
@@ -741,10 +908,18 @@ const handleEditConfirm = async () => {
                       <input
                         type="text"
                         value={createForm.soap?.endpoint || ""}
-                        onChange={(e) => updateCreateNested("soap", "endpoint", e.target.value)}
+                        onChange={(e) => {
+                          updateCreateNested("soap", "endpoint", e.target.value);
+                          if (createFormErrors.soapEndpoint) {
+                            setCreateFormErrors({ ...createFormErrors, soapEndpoint: "" });
+                          }
+                        }}
                         placeholder="/GetCustomerList"
-                        className="h-11 w-[285px] rounded-lg border px-3"
+                        className={`h-11 w-[285px] rounded-lg border px-3 ${createFormErrors.soapEndpoint ? 'border-red-500' : ''}`}
                       />
+                      {createFormErrors.soapEndpoint && (
+                        <p className="text-red-500 text-sm mt-1">{createFormErrors.soapEndpoint}</p>
+                      )}
                     </div>
 
                     <div>
@@ -752,10 +927,18 @@ const handleEditConfirm = async () => {
                       <input
                         type="text"
                         value={createForm.rest?.endpoint || ""}
-                        onChange={(e) => updateCreateNested("rest", "endpoint", e.target.value)}
+                        onChange={(e) => {
+                          updateCreateNested("rest", "endpoint", e.target.value);
+                          if (createFormErrors.restEndpoint) {
+                            setCreateFormErrors({ ...createFormErrors, restEndpoint: "" });
+                          }
+                        }}
                         placeholder="/Customers"
-                        className="h-11 w-[285px] rounded-lg border px-3"
+                        className={`h-11 w-[285px] rounded-lg border px-3 ${createFormErrors.restEndpoint ? 'border-red-500' : ''}`}
                       />
+                      {createFormErrors.restEndpoint && (
+                        <p className="text-red-500 text-sm mt-1">{createFormErrors.restEndpoint}</p>
+                      )}
                     </div>
 
                     <div>
@@ -825,10 +1008,18 @@ const handleEditConfirm = async () => {
                       <input
                         type="text"
                         value={createForm.restSource?.endpoint || ""}
-                        onChange={(e) => updateCreateNested("restSource", "endpoint", e.target.value)}
+                        onChange={(e) => {
+                          updateCreateNested("restSource", "endpoint", e.target.value);
+                          if (createFormErrors.restSourceEndpoint) {
+                            setCreateFormErrors({ ...createFormErrors, restSourceEndpoint: "" });
+                          }
+                        }}
                         placeholder="/SourceCustomers"
-                        className="h-11 w-[285px] rounded-lg border px-3"
+                        className={`h-11 w-[285px] rounded-lg border px-3 ${createFormErrors.restSourceEndpoint ? 'border-red-500' : ''}`}
                       />
+                      {createFormErrors.restSourceEndpoint && (
+                        <p className="text-red-500 text-sm mt-1">{createFormErrors.restSourceEndpoint}</p>
+                      )}
                     </div>
 
                     <div>
@@ -836,10 +1027,18 @@ const handleEditConfirm = async () => {
                       <input
                         type="text"
                         value={createForm.restDestination?.endpoint || ""}
-                        onChange={(e) => updateCreateNested("restDestination", "endpoint", e.target.value)}
+                        onChange={(e) => {
+                          updateCreateNested("restDestination", "endpoint", e.target.value);
+                          if (createFormErrors.restDestinationEndpoint) {
+                            setCreateFormErrors({ ...createFormErrors, restDestinationEndpoint: "" });
+                          }
+                        }}
                         placeholder="/DestinationCustomers"
-                        className="h-11 w-[285px] rounded-lg border px-3"
+                        className={`h-11 w-[285px] rounded-lg border px-3 ${createFormErrors.restDestinationEndpoint ? 'border-red-500' : ''}`}
                       />
+                      {createFormErrors.restDestinationEndpoint && (
+                        <p className="text-red-500 text-sm mt-1">{createFormErrors.restDestinationEndpoint}</p>
+                      )}
                     </div>
 
                     <div>
@@ -908,10 +1107,18 @@ const handleEditConfirm = async () => {
                       <input
                         type="text"
                         value={createForm.soap?.endpoint || ""}
-                        onChange={(e) => updateCreateNested("soap", "endpoint", e.target.value)}
+                        onChange={(e) => {
+                          updateCreateNested("soap", "endpoint", e.target.value);
+                          if (createFormErrors.soapEndpoint) {
+                            setCreateFormErrors({ ...createFormErrors, soapEndpoint: "" });
+                          }
+                        }}
                         placeholder="/GetCustomerList"
-                        className="h-11 w-[285px] rounded-lg border px-3"
+                        className={`h-11 w-[285px] rounded-lg border px-3 ${createFormErrors.soapEndpoint ? 'border-red-500' : ''}`}
                       />
+                      {createFormErrors.soapEndpoint && (
+                        <p className="text-red-500 text-sm mt-1">{createFormErrors.soapEndpoint}</p>
+                      )}
                     </div>
 
                     <div>
@@ -946,6 +1153,9 @@ const handleEditConfirm = async () => {
                           + Add REST Endpoint
                         </button>
                       </div>
+                      {createFormErrors.restEndpoints && (
+                        <p className="text-red-500 text-sm mt-1">{createFormErrors.restEndpoints}</p>
+                      )}
                     </div>
 
                     <div>
@@ -981,7 +1191,10 @@ const handleEditConfirm = async () => {
 
             {/* Footer Buttons */}
             <div className="flex items-center gap-3 px-2 mt-6 shrink-0 lg:justify-end">
-              <Button type="button" onClick={closeCreateModal}>Close</Button>
+              <Button type="button" onClick={() => {
+                setCreateFormErrors({});
+                closeCreateModal();
+              }}>Close</Button>
               <Button type="button" onClick={handleCreateConfirm}>Save mapping</Button>
             </div>
           </form>
@@ -1008,10 +1221,18 @@ const handleEditConfirm = async () => {
                   <input
                     type="text"
                     value={editForm?.operation || ""}
-                    onChange={(e) => setEditForm({ ...editForm!, operation: e.target.value })}
+                    onChange={(e) => {
+                      setEditForm({ ...editForm!, operation: e.target.value });
+                      if (editFormErrors.operation) {
+                        setEditFormErrors({ ...editFormErrors, operation: "" });
+                      }
+                    }}
                     placeholder="GetCustomers"
-                    className="h-11 w-[285px] rounded-lg border px-3"
+                    className={`h-11 w-[285px] rounded-lg border px-3 ${editFormErrors.operation ? 'border-red-500' : ''}`}
                   />
+                  {editFormErrors.operation && (
+                    <p className="text-red-500 text-sm mt-1">{editFormErrors.operation}</p>
+                  )}
                 </div>
 
                 <div>
@@ -1019,23 +1240,39 @@ const handleEditConfirm = async () => {
                   <input
                     type="number"
                     value={editForm?.version || 1}
-                    onChange={(e) => setEditForm({ ...editForm!, version: parseInt(e.target.value) || 1 })}
-                    className="h-11 w-[285px] rounded-lg border px-3"
+                    onChange={(e) => {
+                      setEditForm({ ...editForm!, version: parseInt(e.target.value) || 1 });
+                      if (editFormErrors.version) {
+                        setEditFormErrors({ ...editFormErrors, version: "" });
+                      }
+                    }}
+                    className={`h-11 w-[285px] rounded-lg border px-3 ${editFormErrors.version ? 'border-red-500' : ''}`}
                     min="1"
                   />
+                  {editFormErrors.version && (
+                    <p className="text-red-500 text-sm mt-1">{editFormErrors.version}</p>
+                  )}
                 </div>
 
                 <div>
                   <Label>Status</Label>
                   <select
                     value={editForm?.status || ""}
-                    onChange={(e) => setEditForm({ ...editForm!, status: e.target.value })}
-                    className="h-11 w-[285px] rounded-lg border px-3"
+                    onChange={(e) => {
+                      setEditForm({ ...editForm!, status: e.target.value });
+                      if (editFormErrors.status) {
+                        setEditFormErrors({ ...editFormErrors, status: "" });
+                      }
+                    }}
+                    className={`h-11 w-[285px] rounded-lg border px-3 ${editFormErrors.status ? 'border-red-500' : ''}`}
                   >
                     <option value="Enabled">Enabled</option>
                     <option value="Disabled">Disabled</option>
                     <option value="Ready for Review">Ready for Review</option>
                   </select>
+                  {editFormErrors.status && (
+                    <p className="text-red-500 text-sm mt-1">{editFormErrors.status}</p>
+                  )}
                 </div>
               </div>
               <div className="grid grid-cols-1 gap-x-6 gap-y-5 lg:grid-cols-2">
@@ -1047,10 +1284,18 @@ const handleEditConfirm = async () => {
                       <input
                         type="text"
                         value={editForm?.soap?.endpoint || ""}
-                        onChange={(e) => updateNested("soap", "endpoint", e.target.value)}
+                        onChange={(e) => {
+                          updateNested("soap", "endpoint", e.target.value);
+                          if (editFormErrors.soapEndpoint) {
+                            setEditFormErrors({ ...editFormErrors, soapEndpoint: "" });
+                          }
+                        }}
                         placeholder="/GetCustomerList"
-                        className="h-11 w-[285px] rounded-lg border px-3"
+                        className={`h-11 w-[285px] rounded-lg border px-3 ${editFormErrors.soapEndpoint ? 'border-red-500' : ''}`}
                       />
+                      {editFormErrors.soapEndpoint && (
+                        <p className="text-red-500 text-sm mt-1">{editFormErrors.soapEndpoint}</p>
+                      )}
                     </div>
 
                     <div>
@@ -1070,9 +1315,12 @@ const handleEditConfirm = async () => {
                               updatedEndpoints[0] = { ...updatedEndpoints[0], endpoint: e.target.value };
                               setEditRestEndpoints(updatedEndpoints);
                             }
+                            if (editFormErrors.restEndpoint) {
+                              setEditFormErrors({ ...editFormErrors, restEndpoint: "" });
+                            }
                           }}
                           placeholder="/Customers"
-                          className="h-11 w-[285px] rounded-lg border px-3"
+                          className={`h-11 w-[285px] rounded-lg border px-3 ${editFormErrors.restEndpoint ? 'border-red-500' : ''}`}
                         />
                       ) : (
                         // Multiple REST endpoints template (cascading dropdown)
@@ -1106,6 +1354,9 @@ const handleEditConfirm = async () => {
                             + Add REST Endpoint
                           </button>
                         </div>
+                      )}
+                      {editFormErrors.restEndpoint && (
+                        <p className="text-red-500 text-sm mt-1">{editFormErrors.restEndpoint}</p>
                       )}
                     </div>
 
@@ -1203,10 +1454,18 @@ const handleEditConfirm = async () => {
                       <input
                         type="text"
                         value={editForm?.restSource?.endpoint || ""}
-                        onChange={(e) => updateNested("restSource", "endpoint", e.target.value)}
+                        onChange={(e) => {
+                          updateNested("restSource", "endpoint", e.target.value);
+                          if (editFormErrors.restSourceEndpoint) {
+                            setEditFormErrors({ ...editFormErrors, restSourceEndpoint: "" });
+                          }
+                        }}
                         placeholder="/SourceCustomers"
-                        className="h-11 w-[285px] rounded-lg border px-3"
+                        className={`h-11 w-[285px] rounded-lg border px-3 ${editFormErrors.restSourceEndpoint ? 'border-red-500' : ''}`}
                       />
+                      {editFormErrors.restSourceEndpoint && (
+                        <p className="text-red-500 text-sm mt-1">{editFormErrors.restSourceEndpoint}</p>
+                      )}
                     </div>
 
                     <div>
@@ -1214,10 +1473,18 @@ const handleEditConfirm = async () => {
                       <input
                         type="text"
                         value={editForm?.restDestination?.endpoint || ""}
-                        onChange={(e) => updateNested("restDestination", "endpoint", e.target.value)}
+                        onChange={(e) => {
+                          updateNested("restDestination", "endpoint", e.target.value);
+                          if (editFormErrors.restDestinationEndpoint) {
+                            setEditFormErrors({ ...editFormErrors, restDestinationEndpoint: "" });
+                          }
+                        }}
                         placeholder="/DestinationCustomers"
-                        className="h-11 w-[285px] rounded-lg border px-3"
+                        className={`h-11 w-[285px] rounded-lg border px-3 ${editFormErrors.restDestinationEndpoint ? 'border-red-500' : ''}`}
                       />
+                      {editFormErrors.restDestinationEndpoint && (
+                        <p className="text-red-500 text-sm mt-1">{editFormErrors.restDestinationEndpoint}</p>
+                      )}
                     </div>
 
                     <div>
@@ -1278,7 +1545,10 @@ const handleEditConfirm = async () => {
             </div>
 
             <div className="flex items-center gap-3 px-2 mt-6 lg:justify-end">
-              <Button type="button" onClick={closeEditModal}>Close</Button>
+              <Button type="button" onClick={() => {
+                setEditFormErrors({});
+                closeEditModal();
+              }}>Close</Button>
               <Button type="button" onClick={handleEditConfirm}>Save mapping</Button>
             </div>
           </form>
@@ -1480,10 +1750,18 @@ const handleEditConfirm = async () => {
                    <input
                      type="text"
                      value={currentRestConfig.endpoint}
-                     onChange={(e) => setCurrentRestConfig({ ...currentRestConfig, endpoint: e.target.value })}
+                     onChange={(e) => {
+                       setCurrentRestConfig({ ...currentRestConfig, endpoint: e.target.value });
+                       if (restModalErrors.endpoint) {
+                         setRestModalErrors({ ...restModalErrors, endpoint: "" });
+                       }
+                     }}
                      placeholder="/Customers"
-                     className="w-full h-11 rounded-lg border border-gray-300 px-3 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                     className={`w-full h-11 rounded-lg border px-3 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent ${restModalErrors.endpoint ? 'border-red-500' : 'border-gray-300'}`}
                    />
+                   {restModalErrors.endpoint && (
+                     <p className="text-red-500 text-sm">{restModalErrors.endpoint}</p>
+                   )}
                  </div>
 
                  <div className="space-y-2">
@@ -1543,10 +1821,18 @@ const handleEditConfirm = async () => {
                    <input
                      type="text"
                      value={currentEditRestConfig.endpoint}
-                     onChange={(e) => setCurrentEditRestConfig({ ...currentEditRestConfig, endpoint: e.target.value })}
+                     onChange={(e) => {
+                       setCurrentEditRestConfig({ ...currentEditRestConfig, endpoint: e.target.value });
+                       if (editRestModalErrors.endpoint) {
+                         setEditRestModalErrors({ ...editRestModalErrors, endpoint: "" });
+                       }
+                     }}
                      placeholder="/Customers"
-                     className="w-full h-11 rounded-lg border border-gray-300 px-3 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                     className={`w-full h-11 rounded-lg border px-3 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent ${editRestModalErrors.endpoint ? 'border-red-500' : 'border-gray-300'}`}
                    />
+                   {editRestModalErrors.endpoint && (
+                     <p className="text-red-500 text-sm">{editRestModalErrors.endpoint}</p>
+                   )}
                  </div>
 
                  <div className="space-y-2">
