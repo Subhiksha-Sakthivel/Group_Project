@@ -16,7 +16,7 @@ export interface Mapping {
 
   // Nested objects (can be null in JSON)
   soap?: RestConfig | null;
-  rest?: RestConfig | null;
+  rest?: RestConfig | null; // Backend expects single object, not array
   restSource?: RestConfig | null;
   restDestination?: RestConfig | null;
 }

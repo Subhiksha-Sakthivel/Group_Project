@@ -1,4 +1,4 @@
-import { SetStateAction, useEffect, useState } from "react";
+import { SetStateAction, useEffect, useState, useCallback, useRef } from "react";
 import { Table, TableBody, TableCell, TableHeader, TableRow } from "../ui/table";
 import Badge from "../ui/badge/Badge";
 import { editMapping, getMappingById, getTable, createMapping, softDeleteMapping, restoreMapping } from "../../service/mappingsService";
@@ -23,7 +23,7 @@ export default function MappingsTable() {
   const { isOpen: isPreviewOpen, openModal: openPreviewModal, closeModal: closePreviewModal } = useModal();
   const [selectedMapping, setSelectedMapping] = useState<MappingTable | null>(null);
   const [editForm, setEditForm] = useState<Mapping | null>(null);
-  const [activeTab, setActiveTab] = useState<"tab1" | "tab2">("tab1");
+  const [activeTab, setActiveTab] = useState<"tab1" | "tab2" | "tab3">("tab1");
   const { addNotification } = useNotifications();
   const [createForm, setCreateForm] = useState<Mapping>({
     id: "", // will be auto-generated
@@ -53,13 +53,39 @@ export default function MappingsTable() {
       responsePayload: ""},
   });
 
+  // State for managing REST endpoint modals
+  const [restEndpoints, setRestEndpoints] = useState<RestConfig[]>([]);
+  const [isRestModalOpen, setIsRestModalOpen] = useState(false);
+  const [editingRestIndex, setEditingRestIndex] = useState<number | null>(null);
+  const [currentRestConfig, setCurrentRestConfig] = useState<RestConfig>({
+    endpoint: "",
+    headers: "",
+    requestPayload: "",
+    responsePayload: ""
+  });
+
+  // State for edit modal REST endpoints
+  const [editRestEndpoints, setEditRestEndpoints] = useState<RestConfig[]>([]);
+  const [isEditRestModalOpen, setIsEditRestModalOpen] = useState(false);
+  const [editingEditRestIndex, setEditingEditRestIndex] = useState<number | null>(null);
+  const [currentEditRestConfig, setCurrentEditRestConfig] = useState<RestConfig>({
+    endpoint: "",
+    headers: "",
+    requestPayload: "",
+    responsePayload: ""
+  });
+  const [isEditMultipleRestMode, setIsEditMultipleRestMode] = useState(false);
+
+  // Ref to prevent multiple API calls
+  const hasLoadedRef = useRef(false);
+
   // Alert state
   const [alert, setAlert] = useState<
     | { variant: "success" | "error" | "warning" | "info"; title: string; message: string }
     | null
   >(null);
 
-  const showSuccess = (title: string, message: string) => {
+  const showSuccess = useCallback((title: string, message: string) => {
     setAlert({ variant: "success", title, message });
     // Add to notification system
     addNotification({ variant: "success", title, message });
@@ -67,9 +93,9 @@ export default function MappingsTable() {
     setTimeout(() => {
       setAlert(null);
     }, 5000);
-  };
+  }, [addNotification]);
   
-  const showError = (title: string, message: string) => {
+  const showError = useCallback((title: string, message: string) => {
     setAlert({ variant: "error", title, message });
     // Add to notification system
     addNotification({ variant: "error", title, message });
@@ -77,7 +103,7 @@ export default function MappingsTable() {
     setTimeout(() => {
       setAlert(null);
     }, 5000);
-  };
+  }, [addNotification]);
   
   const clearAlert = () => setAlert(null);
 
@@ -129,15 +155,38 @@ export default function MappingsTable() {
 const handleEditConfirm = async () => {
   if (selectedMapping) {
     try {
-      await editMapping(selectedMapping.id,editForm!);
+      // Prepare the edit form data with proper REST endpoint serialization
+      const updatedEditForm = { ...editForm! };
+      
+      // If we're in multiple REST mode, serialize the endpoints
+      if (isEditMultipleRestMode && editRestEndpoints.length > 0) {
+        if (editRestEndpoints.length === 1) {
+          // Single REST endpoint - store normally
+          updatedEditForm.rest = editRestEndpoints[0];
+        } else {
+          // Multiple REST endpoints - serialize as JSON and store in headers field
+          const multipleRestData = {
+            isMultiple: true,
+            endpoints: editRestEndpoints
+          };
+          updatedEditForm.rest = {
+            endpoint: editRestEndpoints[0].endpoint, // Store first endpoint as primary
+            headers: JSON.stringify(multipleRestData), // Store all endpoints as JSON in headers
+            requestPayload: editRestEndpoints[0].requestPayload,
+            responsePayload: editRestEndpoints[0].responsePayload
+          };
+        }
+      }
+      
+      await editMapping(selectedMapping.id, updatedEditForm);
       setMappings((prev) =>
         prev.map((m) =>
           m.id === selectedMapping.id
             ? {
                 ...m,
-                operation: editForm?.operation ?? m.operation,
-                version: editForm?.version ?? m.version,
-                status: editForm?.status ?? m.status,
+                operation: updatedEditForm?.operation ?? m.operation,
+                version: updatedEditForm?.version ?? m.version,
+                status: updatedEditForm?.status ?? m.status,
                 lastModified: new Date(),
               }
             : m
@@ -153,18 +202,42 @@ const handleEditConfirm = async () => {
   }
 };
 
-const handleCreateConfirm = async () => {
-  try {
-    // find max id from current mappings
-    const lastId = mappings.length > 0 ? Math.max(...mappings.map(m => parseInt(m.id))) : 0;
+  const handleCreateConfirm = async () => {
+    try {
+      // find max id from current mappings
+      const lastId = mappings.length > 0 ? Math.max(...mappings.map(m => parseInt(m.id))) : 0;
 
-    const newMapping: Mapping = {
-      ...createForm,
-      id: (lastId + 1).toString(),
-      lastModified: new Date(),
-    };
+      // If we have multiple REST endpoints, serialize them as JSON in the headers field
+      let restConfig: RestConfig | null = null;
+      
+      if (restEndpoints.length > 0) {
+        if (restEndpoints.length === 1) {
+          // Single REST endpoint - store normally
+          restConfig = restEndpoints[0];
+        } else {
+          // Multiple REST endpoints - serialize as JSON and store in headers field
+          const multipleRestData = {
+            isMultiple: true,
+            endpoints: restEndpoints
+          };
+          restConfig = {
+            endpoint: restEndpoints[0].endpoint, // Store first endpoint as primary
+            headers: JSON.stringify(multipleRestData), // Store all endpoints as JSON in headers
+            requestPayload: restEndpoints[0].requestPayload,
+            responsePayload: restEndpoints[0].responsePayload
+          };
+        }
+      }
 
-    await createMapping(newMapping);
+      // Prepare the mapping data for the backend
+      const newMapping: Mapping = {
+        ...createForm,
+        id: (lastId + 1).toString(),
+        lastModified: new Date(),
+        rest: restConfig,
+      };
+
+      await createMapping(newMapping);
 
     setMappings(prev => [...prev, {
       id: newMapping.id,
@@ -202,6 +275,7 @@ const handleCreateConfirm = async () => {
         responsePayload: ""},
     });
 
+    setRestEndpoints([]);
     closeCreateModal();
     showSuccess("Mapping created", `Created ${newMapping.operation}.`);
   } catch (error) {
@@ -238,19 +312,128 @@ const handleCreateConfirm = async () => {
     });
   };
 
+  // REST endpoint management functions
+  const openRestModal = (index?: number) => {
+    if (index !== undefined) {
+      setEditingRestIndex(index);
+      setCurrentRestConfig(restEndpoints[index]);
+    } else {
+      setEditingRestIndex(null);
+      setCurrentRestConfig({
+        endpoint: "",
+        headers: "",
+        requestPayload: "",
+        responsePayload: ""
+      });
+    }
+    setIsRestModalOpen(true);
+  };
+
+  const closeRestModal = () => {
+    setIsRestModalOpen(false);
+    setEditingRestIndex(null);
+    setCurrentRestConfig({
+      endpoint: "",
+      headers: "",
+      requestPayload: "",
+      responsePayload: ""
+    });
+  };
+
+  const saveRestConfig = () => {
+    if (editingRestIndex !== null) {
+      // Update existing REST endpoint
+      const updatedEndpoints = [...restEndpoints];
+      updatedEndpoints[editingRestIndex] = currentRestConfig;
+      setRestEndpoints(updatedEndpoints);
+    } else {
+      // Add new REST endpoint
+      setRestEndpoints([...restEndpoints, currentRestConfig]);
+    }
+    closeRestModal();
+  };
+
+  const deleteRestConfig = (index: number) => {
+    const updatedEndpoints = restEndpoints.filter((_, i) => i !== index);
+    setRestEndpoints(updatedEndpoints);
+  };
+
+  // Edit modal REST endpoint management functions
+  const openEditRestModal = (index?: number) => {
+    if (index !== undefined) {
+      setEditingEditRestIndex(index);
+      setCurrentEditRestConfig(editRestEndpoints[index]);
+    } else {
+      setEditingEditRestIndex(null);
+      setCurrentEditRestConfig({
+        endpoint: "",
+        headers: "",
+        requestPayload: "",
+        responsePayload: ""
+      });
+    }
+    setIsEditRestModalOpen(true);
+  };
+
+  const closeEditRestModal = () => {
+    setIsEditRestModalOpen(false);
+    setEditingEditRestIndex(null);
+    setCurrentEditRestConfig({
+      endpoint: "",
+      headers: "",
+      requestPayload: "",
+      responsePayload: ""
+    });
+  };
+
+  const saveEditRestConfig = () => {
+    if (editingEditRestIndex !== null) {
+      // Update existing REST endpoint
+      const updatedEndpoints = [...editRestEndpoints];
+      updatedEndpoints[editingEditRestIndex] = currentEditRestConfig;
+      setEditRestEndpoints(updatedEndpoints);
+    } else {
+      // Add new REST endpoint
+      setEditRestEndpoints([...editRestEndpoints, currentEditRestConfig]);
+    }
+    closeEditRestModal();
+  };
+
+  const deleteEditRestConfig = (index: number) => {
+    const updatedEndpoints = editRestEndpoints.filter((_, i) => i !== index);
+    setEditRestEndpoints(updatedEndpoints);
+  };
+
 
   useEffect(() => {
-  getTable()
-    .then((data: SetStateAction<MappingTable[]>) => {
-      console.log("API getMappings response:", data);
-      setMappings(data);
-      showSuccess("Loaded", "Mappings loaded successfully.");
-    })
-    .catch((error) => {
-      console.error("Failed to fetch mappings:", error);
-      showError("Failed to load mappings", String(error));
-    });
-}, []);
+    // Prevent multiple API calls using ref
+    if (hasLoadedRef.current) {
+      console.log("Skipping API call - already loaded");
+      return;
+    }
+
+    console.log("Starting to load mappings...");
+    hasLoadedRef.current = true;
+    
+    getTable()
+      .then((data: SetStateAction<MappingTable[]>) => {
+        console.log("API getMappings response:", data);
+        setMappings(data);
+        // Show success notification only once
+        setAlert({ variant: "success", title: "Loaded", message: "Mappings loaded successfully." });
+        addNotification({ variant: "success", title: "Loaded", message: "Mappings loaded successfully." });
+        setTimeout(() => setAlert(null), 5000);
+      })
+      .catch((error) => {
+        console.error("Failed to fetch mappings:", error);
+        // Reset the ref on error so we can retry
+        hasLoadedRef.current = false;
+        // Show error notification
+        setAlert({ variant: "error", title: "Failed to load mappings", message: String(error) });
+        addNotification({ variant: "error", title: "Failed to load mappings", message: String(error) });
+        setTimeout(() => setAlert(null), 5000);
+      });
+  }, [addNotification]); // Only addNotification dependency
 
 
   const getStatusColor = (status: string): "success" | "warning" | "error" => {
@@ -364,6 +547,38 @@ const handleCreateConfirm = async () => {
                               const fullMapping = await getMappingById(MappingTable.id);
                               setEditForm(fullMapping);
                               setSelectedMapping(MappingTable);
+                              
+                              // Initialize edit REST endpoints
+                              if (fullMapping.rest) {
+                                // Check if this is a multiple REST endpoints mapping (stored as JSON in headers)
+                                try {
+                                  const headersData = fullMapping.rest.headers;
+                                  if (headersData) {
+                                    const parsedData = JSON.parse(headersData);
+                                    if (parsedData.isMultiple && parsedData.endpoints) {
+                                      // This is a multiple REST endpoints mapping
+                                      setEditRestEndpoints(parsedData.endpoints);
+                                      setIsEditMultipleRestMode(true);
+                                    } else {
+                                      // This is a single REST endpoint mapping
+                                      setEditRestEndpoints([fullMapping.rest]);
+                                      setIsEditMultipleRestMode(false);
+                                    }
+                                  } else {
+                                    // No headers data, treat as single REST endpoint
+                                    setEditRestEndpoints([fullMapping.rest]);
+                                    setIsEditMultipleRestMode(false);
+                                  }
+                                } catch {
+                                  // If JSON parsing fails, treat as single REST endpoint
+                                  setEditRestEndpoints([fullMapping.rest]);
+                                  setIsEditMultipleRestMode(false);
+                                }
+                              } else {
+                                setEditRestEndpoints([]);
+                                setIsEditMultipleRestMode(false);
+                              }
+                              
                               openEditModal();
                             }}
                             className="flex w-full items-center justify-center gap-2 rounded-full border border-gray-300 bg-white px-4 py-3 text-sm font-medium text-gray-700 shadow-theme-xs hover:bg-gray-50 hover:text-gray-800 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-400 dark:hover:bg-white/[0.03] dark:hover:text-gray-200 lg:inline-flex lg:w-auto"
@@ -465,6 +680,14 @@ const handleCreateConfirm = async () => {
           >
             REST Source ↔ REST Destination
           </button>
+          <button
+            className={`px-4 py-2 text-sm font-medium ${
+              activeTab === "tab3" ? "border-b-2 border-blue-500 text-blue-600" : "text-gray-600"
+            }`}
+            onClick={() => setActiveTab("tab3")}
+          >
+            MultiMapping
+          </button>
         </div>
 
           <form className="flex flex-col flex-1 overflow-hidden">
@@ -487,9 +710,10 @@ const handleCreateConfirm = async () => {
                   <Label>Version</Label>
                   <input
                     type="number"
-                    value={createForm.version}
-                    onChange={(e) => setCreateForm({ ...createForm, version: parseInt(e.target.value) })}
+                    value={createForm.version || 1}
+                    onChange={(e) => setCreateForm({ ...createForm, version: parseInt(e.target.value) || 1 })}
                     className="h-11 w-[285px] rounded-lg border px-3"
+                    min="1"
                   />
                 </div>
 
@@ -673,6 +897,86 @@ const handleCreateConfirm = async () => {
                   </div>
                 </>
               )}
+
+                {/* --- Tab 3: MultiMapping (One SOAP with Multiple REST) --- */}
+                {activeTab === "tab3" && (
+                <>
+                  <div className="grid grid-cols-1 gap-x-6 gap-y-5 lg:grid-cols-2">
+
+                    <div>
+                      <Label>SOAP Endpoint</Label>
+                      <input
+                        type="text"
+                        value={createForm.soap?.endpoint || ""}
+                        onChange={(e) => updateCreateNested("soap", "endpoint", e.target.value)}
+                        placeholder="/GetCustomerList"
+                        className="h-11 w-[285px] rounded-lg border px-3"
+                      />
+                    </div>
+
+                    <div>
+                      <Label>REST Endpoints</Label>
+                      <div className="space-y-2">
+                        {restEndpoints.map((rest, index) => (
+                          <div key={index} className="flex items-center gap-2 p-2 border rounded-lg">
+                            <span className="text-sm text-gray-600 flex-1">
+                              {rest.endpoint || `REST Endpoint ${index + 1}`}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => openRestModal(index)}
+                              className="px-2 py-1 text-xs bg-blue-100 text-blue-600 rounded hover:bg-blue-200"
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => deleteRestConfig(index)}
+                              className="px-2 py-1 text-xs bg-red-100 text-red-600 rounded hover:bg-red-200"
+                            >
+                              Delete
+                            </button>
+                          </div>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() => openRestModal()}
+                          className="w-full p-2 border-2 border-dashed border-gray-300 rounded-lg text-gray-500 hover:border-blue-400 hover:text-blue-600"
+                        >
+                          + Add REST Endpoint
+                        </button>
+                      </div>
+                    </div>
+
+                    <div>
+                      <Label>SOAP Headers</Label>
+                      <textarea
+                        value={createForm.soap?.headers || ""}
+                        onChange={(e) => updateCreateNested("soap", "headers", e.target.value)}
+                        className="h-20 w-[285px] rounded-lg border px-3"
+                      />
+                    </div>
+
+                    <div>
+                      <Label>SOAP Request Payload</Label>
+                      <textarea
+                        value={createForm.soap?.requestPayload || ""}
+                        onChange={(e) => updateCreateNested("soap", "requestPayload", e.target.value)}
+                        className="h-20 w-[285px] rounded-lg border px-3"
+                      />
+                    </div>
+
+                    <div>
+                      <Label>SOAP Response Payload</Label>
+                      <textarea
+                        value={createForm.soap?.responsePayload || ""}
+                        onChange={(e) => updateCreateNested("soap", "responsePayload", e.target.value)}
+                        className="h-20 w-[285px] rounded-lg border px-3"
+                      />
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
 
             {/* Footer Buttons */}
@@ -714,9 +1018,10 @@ const handleCreateConfirm = async () => {
                   <Label>Version</Label>
                   <input
                     type="number"
-                    value={editForm?.version || ""}
-                    onChange={(e) => setEditForm({ ...editForm!, version: parseInt(e.target.value) })}
+                    value={editForm?.version || 1}
+                    onChange={(e) => setEditForm({ ...editForm!, version: parseInt(e.target.value) || 1 })}
                     className="h-11 w-[285px] rounded-lg border px-3"
+                    min="1"
                   />
                 </div>
 
@@ -749,14 +1054,59 @@ const handleCreateConfirm = async () => {
                     </div>
 
                     <div>
-                      <Label>REST Endpoint</Label>
-                      <input
-                        type="text"
-                        value={editForm?.rest?.endpoint || ""}
-                        onChange={(e) => updateNested("rest", "endpoint", e.target.value)}
-                        placeholder="/Customers"
-                        className="h-11 w-[285px] rounded-lg border px-3"
-                      />
+                      <div className="flex items-center justify-between mb-2">
+                        <Label>REST Endpoints</Label>
+                      </div>
+                      {!isEditMultipleRestMode ? (
+                        // Single REST endpoint template
+                        <input
+                          type="text"
+                          value={editForm?.rest?.endpoint || ""}
+                          onChange={(e) => {
+                            updateNested("rest", "endpoint", e.target.value);
+                            // Also update the first REST endpoint in the array to keep them in sync
+                            if (editRestEndpoints.length > 0) {
+                              const updatedEndpoints = [...editRestEndpoints];
+                              updatedEndpoints[0] = { ...updatedEndpoints[0], endpoint: e.target.value };
+                              setEditRestEndpoints(updatedEndpoints);
+                            }
+                          }}
+                          placeholder="/Customers"
+                          className="h-11 w-[285px] rounded-lg border px-3"
+                        />
+                      ) : (
+                        // Multiple REST endpoints template (cascading dropdown)
+                        <div className="space-y-2">
+                          {editRestEndpoints.map((rest, index) => (
+                            <div key={index} className="flex items-center gap-2 p-2 border rounded-lg">
+                              <span className="text-sm text-gray-600 flex-1">
+                                {rest.endpoint || `REST Endpoint ${index + 1}`}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => openEditRestModal(index)}
+                                className="px-2 py-1 text-xs bg-blue-100 text-blue-600 rounded hover:bg-blue-200"
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => deleteEditRestConfig(index)}
+                                className="px-2 py-1 text-xs bg-red-100 text-red-600 rounded hover:bg-red-200"
+                              >
+                                Delete
+                              </button>
+                            </div>
+                          ))}
+                          <button
+                            type="button"
+                            onClick={() => openEditRestModal()}
+                            className="w-full p-2 border-2 border-dashed border-gray-300 rounded-lg text-gray-500 hover:border-blue-400 hover:text-blue-600"
+                          >
+                            + Add REST Endpoint
+                          </button>
+                        </div>
+                      )}
                     </div>
 
                     <div>
@@ -768,14 +1118,24 @@ const handleCreateConfirm = async () => {
                       />
                     </div>
 
-                    <div>
-                      <Label>REST Headers</Label>
-                      <textarea
-                        value={editForm?.rest?.headers || ""}
-                        onChange={(e) => updateNested("rest", "headers", e.target.value)}
-                        className="h-20 w-[285px] rounded-lg border px-3"
-                      />
-                    </div>
+                    {!isEditMultipleRestMode && (
+                      <div>
+                        <Label>REST Headers</Label>
+                        <textarea
+                          value={editForm?.rest?.headers || ""}
+                          onChange={(e) => {
+                            updateNested("rest", "headers", e.target.value);
+                            // Also update the first REST endpoint in the array to keep them in sync
+                            if (editRestEndpoints.length > 0) {
+                              const updatedEndpoints = [...editRestEndpoints];
+                              updatedEndpoints[0] = { ...updatedEndpoints[0], headers: e.target.value };
+                              setEditRestEndpoints(updatedEndpoints);
+                            }
+                          }}
+                          className="h-20 w-[285px] rounded-lg border px-3"
+                        />
+                      </div>
+                    )}
 
                     <div>
                       <Label>SOAP Request Payload</Label>
@@ -786,14 +1146,24 @@ const handleCreateConfirm = async () => {
                       />
                     </div>
 
-                    <div>
-                      <Label>REST Request Payload</Label>
-                      <textarea
-                        value={editForm?.rest?.requestPayload || ""}
-                        onChange={(e) => updateNested("rest", "requestPayload", e.target.value)}
-                        className="h-20 w-[285px] rounded-lg border px-3"
-                      />
-                    </div>
+                    {!isEditMultipleRestMode && (
+                      <div>
+                        <Label>REST Request Payload</Label>
+                        <textarea
+                          value={editForm?.rest?.requestPayload || ""}
+                          onChange={(e) => {
+                            updateNested("rest", "requestPayload", e.target.value);
+                            // Also update the first REST endpoint in the array to keep them in sync
+                            if (editRestEndpoints.length > 0) {
+                              const updatedEndpoints = [...editRestEndpoints];
+                              updatedEndpoints[0] = { ...updatedEndpoints[0], requestPayload: e.target.value };
+                              setEditRestEndpoints(updatedEndpoints);
+                            }
+                          }}
+                          className="h-20 w-[285px] rounded-lg border px-3"
+                        />
+                      </div>
+                    )}
 
                     <div>
                       <Label>SOAP Response Payload</Label>
@@ -804,14 +1174,24 @@ const handleCreateConfirm = async () => {
                       />
                     </div>
 
-                    <div>
-                      <Label>REST Response Payload</Label>
-                      <textarea
-                        value={editForm?.rest?.responsePayload || ""}
-                        onChange={(e) => updateNested("rest", "responsePayload", e.target.value)}
-                        className="h-20 w-[285px] rounded-lg border px-3"
-                      />
-                    </div>
+                    {!isEditMultipleRestMode && (
+                      <div>
+                        <Label>REST Response Payload</Label>
+                        <textarea
+                          value={editForm?.rest?.responsePayload || ""}
+                          onChange={(e) => {
+                            updateNested("rest", "responsePayload", e.target.value);
+                            // Also update the first REST endpoint in the array to keep them in sync
+                            if (editRestEndpoints.length > 0) {
+                              const updatedEndpoints = [...editRestEndpoints];
+                              updatedEndpoints[0] = { ...updatedEndpoints[0], responsePayload: e.target.value };
+                              setEditRestEndpoints(updatedEndpoints);
+                            }
+                          }}
+                          className="h-20 w-[285px] rounded-lg border px-3"
+                        />
+                      </div>
+                    )}
                   </>
                 ) : null}
 
@@ -967,7 +1347,7 @@ const handleCreateConfirm = async () => {
                  <div>
                    <Label>REST Endpoint</Label>
                    <div className="h-11 w-[285px] rounded-lg border px-3 py-2 bg-gray-50 text-gray-700">
-                     {editForm.rest?.endpoint}
+                     {editForm.rest?.endpoint || 'No endpoint'}
                    </div>
                  </div>
 
@@ -1080,6 +1460,132 @@ const handleCreateConfirm = async () => {
            <div className="flex items-center gap-3 px-2 mt-6 lg:justify-end">
              <Button type="button" onClick={closePreviewModal}>Close</Button>
            </div>
+         </div>
+       </Modal>
+
+       {/* REST Endpoint Modal */}
+       <Modal isOpen={isRestModalOpen} onClose={closeRestModal} className="max-w-[700px] m-4">
+         <div className="relative w-full max-h-[90vh] p-6 bg-white rounded-3xl dark:bg-gray-900">
+           <div className="flex items-center justify-between mb-6">
+             <h4 className="text-2xl font-semibold text-gray-800 dark:text-white/90">
+               {editingRestIndex !== null ? 'Edit REST Endpoint' : 'Add REST Endpoint'}
+             </h4>
+           </div>
+
+           <form className="flex flex-col h-full">
+             <div className="flex-1 overflow-y-auto">
+               <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+                 <div className="space-y-2">
+                   <Label>REST Endpoint</Label>
+                   <input
+                     type="text"
+                     value={currentRestConfig.endpoint}
+                     onChange={(e) => setCurrentRestConfig({ ...currentRestConfig, endpoint: e.target.value })}
+                     placeholder="/Customers"
+                     className="w-full h-11 rounded-lg border border-gray-300 px-3 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                   />
+                 </div>
+
+                 <div className="space-y-2">
+                   <Label>Headers</Label>
+                   <textarea
+                     value={currentRestConfig.headers}
+                     onChange={(e) => setCurrentRestConfig({ ...currentRestConfig, headers: e.target.value })}
+                     placeholder="Enter headers (JSON format)"
+                     className="w-full h-20 rounded-lg border border-gray-300 px-3 py-2 resize-none focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                   />
+                 </div>
+
+                 <div className="space-y-2">
+                   <Label>Request Payload</Label>
+                   <textarea
+                     value={currentRestConfig.requestPayload}
+                     onChange={(e) => setCurrentRestConfig({ ...currentRestConfig, requestPayload: e.target.value })}
+                     placeholder="Enter request payload"
+                     className="w-full h-20 rounded-lg border border-gray-300 px-3 py-2 resize-none focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                   />
+                 </div>
+
+                 <div className="space-y-2">
+                   <Label>Response Payload</Label>
+                   <textarea
+                     value={currentRestConfig.responsePayload}
+                     onChange={(e) => setCurrentRestConfig({ ...currentRestConfig, responsePayload: e.target.value })}
+                     placeholder="Enter response payload"
+                     className="w-full h-20 rounded-lg border border-gray-300 px-3 py-2 resize-none focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                   />
+                 </div>
+               </div>
+             </div>
+
+             <div className="flex items-center justify-end gap-3 mt-6 pt-4 border-t border-gray-200">
+               <Button type="button" onClick={closeRestModal} className="px-6 py-2">Cancel</Button>
+               <Button type="button" onClick={saveRestConfig} className="px-6 py-2">Save</Button>
+             </div>
+           </form>
+         </div>
+       </Modal>
+
+       {/* Edit REST Endpoint Modal */}
+       <Modal isOpen={isEditRestModalOpen} onClose={closeEditRestModal} className="max-w-[700px] m-4">
+         <div className="relative w-full max-h-[90vh] p-6 bg-white rounded-3xl dark:bg-gray-900">
+           <div className="flex items-center justify-between mb-6">
+             <h4 className="text-2xl font-semibold text-gray-800 dark:text-white/90">
+               {editingEditRestIndex !== null ? 'Edit REST Endpoint' : 'Add REST Endpoint'}
+             </h4>
+           </div>
+
+           <form className="flex flex-col h-full">
+             <div className="flex-1 overflow-y-auto">
+               <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+                 <div className="space-y-2">
+                   <Label>REST Endpoint</Label>
+                   <input
+                     type="text"
+                     value={currentEditRestConfig.endpoint}
+                     onChange={(e) => setCurrentEditRestConfig({ ...currentEditRestConfig, endpoint: e.target.value })}
+                     placeholder="/Customers"
+                     className="w-full h-11 rounded-lg border border-gray-300 px-3 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                   />
+                 </div>
+
+                 <div className="space-y-2">
+                   <Label>Headers</Label>
+                   <textarea
+                     value={currentEditRestConfig.headers}
+                     onChange={(e) => setCurrentEditRestConfig({ ...currentEditRestConfig, headers: e.target.value })}
+                     placeholder="Enter headers (JSON format)"
+                     className="w-full h-20 rounded-lg border border-gray-300 px-3 py-2 resize-none focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                   />
+                 </div>
+
+                 <div className="space-y-2">
+                   <Label>Request Payload</Label>
+                   <textarea
+                     value={currentEditRestConfig.requestPayload}
+                     onChange={(e) => setCurrentEditRestConfig({ ...currentEditRestConfig, requestPayload: e.target.value })}
+                     placeholder="Enter request payload"
+                     className="w-full h-20 rounded-lg border border-gray-300 px-3 py-2 resize-none focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                   />
+                 </div>
+
+                 <div className="space-y-2">
+                   <Label>Response Payload</Label>
+                   <textarea
+                     value={currentEditRestConfig.responsePayload}
+                     onChange={(e) => setCurrentEditRestConfig({ ...currentEditRestConfig, responsePayload: e.target.value })}
+                     placeholder="Enter response payload"
+                     className="w-full h-20 rounded-lg border border-gray-300 px-3 py-2 resize-none focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                   />
+                 </div>
+               </div>
+             </div>
+
+             <div className="flex items-center justify-end gap-3 mt-6 pt-4 border-t border-gray-200">
+               <Button type="button" onClick={closeEditRestModal} className="px-6 py-2">Cancel</Button>
+               <Button type="button" onClick={saveEditRestConfig} className="px-6 py-2">Save</Button>
+             </div>
+           </form>
          </div>
        </Modal>
     </>

@@ -63,7 +63,7 @@ export async function createMapping(data: Mapping) {
     }
   const response = await fetch(base_url+'/api/Mappings', config);
   if (!response.ok) {
-    throw new Error(`Failed to delete mapping: ${response.statusText}`);
+    throw new Error(`Failed to create mapping: ${response.statusText}`);
   }
 }
 
