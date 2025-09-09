@@ -49,7 +49,7 @@ curl -X POST http://localhost:8000/shell
 ### 4. Run the .NET Backend
 
 ```bash
-cd "Hackathon project/aws-dynamodb-crud-aspnet-core/DynamoStudentManager"
+cd "Hackathon project/aws-dynamodb-crud-aspnet-core/DynamoMappingManager"
 dotnet run
 ```
 
@@ -157,7 +157,7 @@ docker-compose up -d
 ## Development Workflow
 
 1. **Start DynamoDB Local**: `docker-compose up -d`
-2. **Run Backend**: `dotnet run` (in DynamoStudentManager directory)
+2. **Run Backend**: `dotnet run` (in DynamoMappingManager directory)
 3. **Run Frontend**: `npm run dev` (in IntelliRouteStudio directory)
 4. **Make Changes**: The backend will automatically recreate tables and seed data
 5. **Stop Services**: Use `Ctrl+C` to stop backend/frontend, `docker-compose down` to stop DynamoDB
